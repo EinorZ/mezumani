@@ -1,5 +1,6 @@
 import YahooFinance from "yahoo-finance2";
-import type { StockDefinition } from "./types";
+import { latestBoundaryPrice, stockMarketDate } from "./stock-utils";
+import type { StockDefinition, StockYearEndPrices } from "./types";
 
 const yahooFinance = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
 
@@ -442,53 +443,51 @@ export async function fetchAllPrices(
   return prices;
 }
 
-/**
- * Load the previous year-end prices and FX rate through the exact same
- * historical pipeline used by annual performance. Keeping the two together
- * guarantees that the closing value of one year is the YTD opening value of
- * the next year.
- */
-export async function fetchYTDStartSnapshot(
+export async function fetchYearEndPrices(
+  year: number,
   stocks: StockDefinition[],
-): Promise<{ prices: Map<string, number>; usdToIls: number | null }> {
-  const year = new Date().getFullYear();
-  const boundary = `${year}-01-01`;
+): Promise<StockYearEndPrices> {
+  const boundary = `${year}-12-31`;
+  const prices = new Map<string, number>();
+  const today = stockMarketDate();
+  if (today <= boundary) return { prices, usdToIls: null };
+
+  const confirmationWindowEnd = `${year + 1}-01-08`;
+  const periodEnd =
+    today < confirmationWindowEnd ? today : confirmationWindowEnd;
   const { prices: historyBySymbol, usdIls } = await fetchHistoricalPrices(
     stocks,
-    `${year - 1}-12-01`,
-    boundary,
+    `${year}-12-01`,
+    periodEnd,
+    { allowSampledFallback: false },
   );
 
-  function latestBeforeBoundary(
-    points: { date: string; price: number }[] | undefined,
-  ): number | null {
-    const point = (points ?? [])
-      .filter((item) => item.date < boundary && item.price > 0)
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .at(-1);
-    if (!point) return null;
-    const boundaryTime = new Date(`${boundary}T00:00:00Z`).getTime();
-    const pointTime = new Date(`${point.date}T00:00:00Z`).getTime();
-    return (boundaryTime - pointTime) / 86_400_000 <= 7
-      ? point.price
-      : null;
+  function confirmedClose(points: HistoricalPrice[] | undefined): number | null {
+    // A series that still ends in December may be missing the final close.
+    // A January observation confirms coverage without assuming a trading calendar.
+    const hasJanuaryQuote = points?.some(
+      ({ date, price }) =>
+        date > boundary &&
+        date <= periodEnd &&
+        Number.isFinite(price) &&
+        price > 0,
+    );
+    return hasJanuaryQuote ? latestBoundaryPrice(points, boundary, true) : null;
   }
 
-  const prices = new Map<string, number>();
   for (const stock of stocks) {
-    const price = latestBeforeBoundary(historyBySymbol.get(stock.symbol));
-    if (price && price > 0) prices.set(stock.symbol, price);
+    const price = confirmedClose(historyBySymbol.get(stock.symbol));
+    if (price !== null) prices.set(stock.symbol, price);
   }
-  return {
-    prices,
-    usdToIls: latestBeforeBoundary(usdIls),
-  };
+  return { prices, usdToIls: confirmedClose(usdIls) };
 }
 
 // ── Historical price cache ──
 
+type HistoricalPrice = { date: string; price: number };
+
 interface HistoricalCacheEntry {
-  data: { date: string; price: number }[];
+  data: HistoricalPrice[];
   timestamp: number;
 }
 
@@ -765,9 +764,10 @@ export async function fetchHistoricalPrices(
   stocks: StockDefinition[],
   period1: string,
   period2: string,
+  { allowSampledFallback = true } = {},
 ): Promise<{
-  prices: Map<string, { date: string; price: number }[]>;
-  usdIls: { date: string; price: number }[];
+  prices: Map<string, HistoricalPrice[]>;
+  usdIls: HistoricalPrice[];
 }> {
   const hasUsdStocks = stocks.some((s) => s.currency === "USD");
 
@@ -786,7 +786,7 @@ export async function fetchHistoricalPrices(
           period1,
           period2,
         );
-        if (data.length === 0) {
+        if (data.length === 0 && allowSampledFallback) {
           data = await fetchTheMarkerHistorical(
             stock.symbol,
             period1,

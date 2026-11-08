@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildFunderHistoricalChunks,
+  fetchYearEndPrices,
   parseFunderHistoricalResponse,
   parseFunderPrice,
   parseTheMarkerHistorical,
   parseTheMarkerPrice,
 } from "./stock-prices";
+import type { StockDefinition } from "./types";
 
 test("Funder chunks overlap from the first of the ending month", () => {
   assert.deepEqual(
@@ -26,6 +28,89 @@ test("parseFunderHistoricalResponse reads exact daily JSONP prices", () => {
     parseFunderHistoricalResponse(payload, "2025-12-31", "2025-12-31"),
     [{ date: "2025-12-31", price: 3.3219 }],
   );
+});
+
+test("year-end prices use the configured provider and exclude January quotes", async (t) => {
+  const stock: StockDefinition = {
+    symbol: "1234567",
+    displayName: "Test ETF",
+    source: "funder",
+    currency: "ILS",
+    label: "",
+  };
+  const fetchMock = t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: string) => {
+      const url = new URL(input);
+      assert.equal(url.hostname, "www.funder.co.il");
+      if (url.searchParams.get("id") !== stock.symbol) {
+        return new Response(null, { status: 503 });
+      }
+      return Response.json({
+        x: [
+          { c: "2025-12-31", p: 35130 },
+          { c: "2026-01-01", p: 40000 },
+        ],
+      });
+    },
+  );
+
+  const snapshot = await fetchYearEndPrices(2025, [
+    stock,
+    { ...stock, symbol: "1234568" },
+  ]);
+
+  assert.deepEqual(snapshot.prices, new Map([[stock.symbol, 351.3]]));
+  assert.ok(
+    fetchMock.mock.calls.every(
+      ({ arguments: [url] }) =>
+        new URL(String(url)).hostname === "www.funder.co.il",
+    ),
+  );
+});
+
+test("a December-only response cannot become the saved year-end baseline", async (t) => {
+  const stock: StockDefinition = {
+    symbol: "1234569",
+    displayName: "Test ETF",
+    source: "funder",
+    currency: "USD",
+    label: "",
+  };
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-01T09:00:00Z") });
+  let januaryPublished = false;
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    const url = new URL(input);
+    if (url.hostname === "api.frankfurter.app") {
+      return Response.json({
+        rates: januaryPublished
+          ? { "2026-12-30": { ILS: 3.4 }, "2027-01-04": { ILS: 3.5 } }
+          : { "2026-12-29": { ILS: 3.3 } },
+      });
+    }
+    assert.equal(url.hostname, "www.funder.co.il");
+    return Response.json({
+      x: januaryPublished
+        ? [
+            { c: "2026-12-31", p: 10500 },
+            { c: "2027-01-04", p: 11000 },
+          ]
+        : [{ c: "2026-12-30", p: 10000 }],
+    });
+  });
+
+  assert.deepEqual(await fetchYearEndPrices(2026, [stock]), {
+    prices: new Map(),
+    usdToIls: null,
+  });
+
+  januaryPublished = true;
+  t.mock.timers.setTime(Date.parse("2027-01-05T09:00:00Z"));
+  assert.deepEqual(await fetchYearEndPrices(2026, [stock]), {
+    prices: new Map([[stock.symbol, 105]]),
+    usdToIls: 3.4,
+  });
 });
 
 test("parseTheMarkerPrice anchors the quote to the requested security", () => {

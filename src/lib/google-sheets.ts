@@ -36,6 +36,7 @@ import type {
   TransactionType,
   AnnualPortfolioPerformance,
   AnnualPerformanceStatus,
+  StockYearEndPrices,
 } from "./types";
 import {
   SETTINGS_SHEET_NAME,
@@ -80,6 +81,7 @@ import {
   STOCK_SHEET_HEADERS,
   ANNUAL_PERFORMANCE_SHEET_NAME,
   ANNUAL_PERFORMANCE_HEADERS,
+  STOCK_YEAR_END_PRICES_SHEET_NAME,
   DEFAULT_CATEGORY_COLOR,
   HEBREW_MONTHS,
 } from "./constants";
@@ -2514,21 +2516,21 @@ export async function saveYearReturns(
 
 let _annualPerformanceSheetConfirmed = false;
 
-async function findAnnualPerformanceSheetId(): Promise<number | null> {
+async function findInvestmentSheetId(title: string): Promise<number | null> {
   const sheets = getSheets();
   const res = await sheets.spreadsheets.get({
     spreadsheetId: STOCKS_SPREADSHEET_ID,
     fields: "sheets.properties.sheetId,sheets.properties.title",
   });
   const match = res.data.sheets?.find(
-    (sheet) => sheet.properties?.title === ANNUAL_PERFORMANCE_SHEET_NAME,
+    (sheet) => sheet.properties?.title === title,
   );
   return match?.properties?.sheetId ?? null;
 }
 
 export async function ensureAnnualPerformanceSheet(): Promise<void> {
   if (_annualPerformanceSheetConfirmed) return;
-  const existingId = await findAnnualPerformanceSheetId();
+  const existingId = await findInvestmentSheetId(ANNUAL_PERFORMANCE_SHEET_NAME);
   if (existingId !== null) {
     _annualPerformanceSheetConfirmed = true;
     return;
@@ -2585,7 +2587,7 @@ export async function ensureAnnualPerformanceSheet(): Promise<void> {
 export async function getAnnualPerformanceRecords(): Promise<
   AnnualPortfolioPerformance[]
 > {
-  const sheetId = await findAnnualPerformanceSheetId();
+  const sheetId = await findInvestmentSheetId(ANNUAL_PERFORMANCE_SHEET_NAME);
   if (sheetId === null) return [];
 
   const sheets = getSheets();
@@ -2660,6 +2662,99 @@ export async function saveAnnualPerformanceRecord(
           record.returnPercent,
           record.transactionFingerprint,
           record.calculatedAt,
+        ],
+      ],
+    },
+  });
+}
+
+// ---- Shared stock year-end prices ----
+
+const STOCK_YEAR_END_PRICES_RANGE = `'${STOCK_YEAR_END_PRICES_SHEET_NAME}'!A:B`;
+let stockYearEndPricesSheetExists = false;
+
+async function hasStockYearEndPricesSheet(): Promise<boolean> {
+  if (!stockYearEndPricesSheetExists) {
+    stockYearEndPricesSheetExists =
+      (await findInvestmentSheetId(STOCK_YEAR_END_PRICES_SHEET_NAME)) !== null;
+  }
+  return stockYearEndPricesSheetExists;
+}
+
+export async function getStockYearEndPrices(
+  year: number,
+): Promise<StockYearEndPrices> {
+  const prices = new Map<string, number>();
+  let usdToIls: number | null = null;
+  if (!(await hasStockYearEndPricesSheet())) return { prices, usdToIls };
+
+  const res = await getSheets().spreadsheets.values.get({
+    spreadsheetId: STOCKS_SPREADSHEET_ID,
+    range: STOCK_YEAR_END_PRICES_RANGE,
+  });
+  for (const [savedYear, json] of res.data.values ?? []) {
+    if (Number(savedYear) !== year || typeof json !== "string") continue;
+    const saved = JSON.parse(json) as {
+      sourcePolicy?: string;
+      prices: Record<string, number>;
+      usdToIls: number | null;
+    };
+    if (saved.sourcePolicy !== "configured") continue;
+    // Entries are append-only. The first saved quote wins if two servers
+    // capture a year concurrently or a later calculation adds missing quotes.
+    for (const [symbol, price] of Object.entries(saved.prices)) {
+      if (!prices.has(symbol) && Number.isFinite(price) && price > 0) {
+        prices.set(symbol, price);
+      }
+    }
+    if (
+      usdToIls === null &&
+      saved.usdToIls !== null &&
+      Number.isFinite(saved.usdToIls) &&
+      saved.usdToIls > 0
+    ) {
+      usdToIls = saved.usdToIls;
+    }
+  }
+  return { prices, usdToIls };
+}
+
+export async function appendStockYearEndPrices(
+  year: number,
+  { prices, usdToIls }: StockYearEndPrices,
+): Promise<void> {
+  const sheets = getSheets();
+  if (!(await hasStockYearEndPricesSheet())) {
+    try {
+      await sheets.spreadsheets.batchUpdate({
+        spreadsheetId: STOCKS_SPREADSHEET_ID,
+        requestBody: {
+          requests: [
+            {
+              addSheet: { properties: { title: STOCK_YEAR_END_PRICES_SHEET_NAME } },
+            },
+          ],
+        },
+      });
+      stockYearEndPricesSheetExists = true;
+    } catch (error) {
+      if (!(await hasStockYearEndPricesSheet())) throw error;
+    }
+  }
+  await sheets.spreadsheets.values.append({
+    spreadsheetId: STOCKS_SPREADSHEET_ID,
+    range: STOCK_YEAR_END_PRICES_RANGE,
+    valueInputOption: "RAW",
+    insertDataOption: "INSERT_ROWS",
+    requestBody: {
+      values: [
+        [
+          year,
+          JSON.stringify({
+            sourcePolicy: "configured",
+            prices: Object.fromEntries(prices),
+            usdToIls,
+          }),
         ],
       ],
     },

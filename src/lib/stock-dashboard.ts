@@ -10,15 +10,16 @@ export const getCachedStockConfig = cache(_getStockConfig);
 const getCachedStockTransactions = cache(_getStockTransactions);
 import {
   fetchAllPrices,
-  fetchYTDStartSnapshot,
   fetchUsdToIls,
   fetchHistoricalPrices,
 } from "./stock-prices";
+import { loadYearEndPrices } from "./stock-year-end";
 import {
   computeHoldingYtdGain,
   computePeriodPerformance,
   computeViewYtd,
   latestBoundaryPrice,
+  stockMarketDate,
   stockTransactionFingerprint,
   transactionDateToISO,
 } from "./stock-utils";
@@ -34,6 +35,7 @@ import type {
   PortfolioReturns,
   PortfolioPeriodPerformance,
   AnnualPortfolioPerformance,
+  StockYearEndPrices,
 } from "./types";
 
 /**
@@ -47,13 +49,12 @@ export async function getStockDashboardData(): Promise<StockDashboardData> {
   ]);
   const usdToIlsError = usdToIlsResult === null;
   const usdToIls = usdToIlsResult ?? 0;
+  const currentYear = Number(stockMarketDate().slice(0, 4));
 
   const [prices, ytdStartSnapshot] = await Promise.all([
     fetchAllPrices(config.stocks),
-    fetchYTDStartSnapshot(config.stocks),
+    loadYearEndPrices(currentYear - 1, config.stocks, transactions),
   ]);
-  const ytdStartPrices = ytdStartSnapshot.prices;
-  const ytdStartUsdToIls = ytdStartSnapshot.usdToIls;
   const stockMap = new Map(config.stocks.map((s) => [s.symbol, s]));
 
   // Group transactions by (symbol, term) pair
@@ -79,9 +80,9 @@ export async function getStockDashboardData(): Promise<StockDashboardData> {
       txs,
       stockDef,
       prices,
-      ytdStartPrices,
       usdToIls,
-      ytdStartUsdToIls,
+      ytdStartSnapshot,
+      currentYear,
     );
     allComputedHoldings.push(holding);
     if (holding.totalShares > 0) {
@@ -208,9 +209,9 @@ function computeHolding(
   txs: StockTransaction[],
   stockDef: StockDefinition,
   prices: Map<string, number>,
-  ytdStartPrices: Map<string, number>,
   usdToIls: number,
-  ytdStartUsdToIls: number | null,
+  ytdStart: StockYearEndPrices,
+  currentYear: number,
 ): StockHolding {
   let totalShares = 0;
   let totalInvestedILS = 0;
@@ -266,28 +267,14 @@ function computeHolding(
   const profitLossPercent =
     totalInvestedILS > 0 ? (profitLoss / totalInvestedILS) * 100 : 0;
 
-  const yearStart = `${new Date().getFullYear()}-01-01`;
-  const manualStartPriceILS =
-    stockDef.source === "manual"
-      ? [...txs]
-          .filter(
-            (tx) => (transactionDateToISO(tx.date) ?? "") < yearStart,
-          )
-          .sort((a, b) =>
-            (transactionDateToISO(a.date) ?? "").localeCompare(
-              transactionDateToISO(b.date) ?? "",
-            ),
-          )
-          .at(-1)?.pricePerUnitILS ?? null
-      : null;
-  const ytdStartPriceRaw = ytdStartPrices.get(stockDef.symbol) ?? null;
+  const ytdStartPriceRaw = ytdStart.prices.get(stockDef.symbol) ?? null;
   const ytdStartPriceILS =
     stockDef.source === "manual"
-      ? manualStartPriceILS
+      ? latestManualPrice(txs, stockDef.symbol, `${currentYear}-01-01`, false)
       : ytdStartPriceRaw &&
-          (stockDef.currency === "ILS" || (ytdStartUsdToIls ?? 0) > 0)
+          (stockDef.currency === "ILS" || (ytdStart.usdToIls ?? 0) > 0)
         ? ytdStartPriceRaw *
-          (stockDef.currency === "USD" ? ytdStartUsdToIls! : 1)
+          (stockDef.currency === "USD" ? ytdStart.usdToIls! : 1)
         : null;
   const ytd = priceIsFallback
     ? null
@@ -295,6 +282,7 @@ function computeHolding(
         transactions: txs,
         currentPriceILS,
         ytdStartPriceILS,
+        currentYear,
       });
   const ytdChangePercent = ytd?.percent ?? null;
 
@@ -525,19 +513,18 @@ export async function getPortfolioHistory(
 
 // ── Transaction-aware portfolio performance ──
 
-type HistoricalPoint = { date: string; price: number };
-
-function localISODate(date = new Date()): string {
-  return [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, "0"),
-    String(date.getDate()).padStart(2, "0"),
-  ].join("-");
-}
-
 function shiftISODate(isoDate: string, days: number): string {
   const date = new Date(`${isoDate}T12:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().split("T")[0];
+}
+
+function shiftISODateMonths(isoDate: string, months: number): string {
+  const date = new Date(`${isoDate}T12:00:00Z`);
+  const day = date.getUTCDate();
+  const targetMonth = date.getUTCMonth() + months;
+  date.setUTCMonth(targetMonth + 1, 0); // Last day of the target month.
+  date.setUTCDate(Math.min(day, date.getUTCDate()));
   return date.toISOString().split("T")[0];
 }
 
@@ -562,25 +549,31 @@ function latestManualPrice(
 function buildBoundaryPricesILS({
   stocks,
   transactions,
-  prices,
-  usdIls,
+  getMarketPrice,
+  usdRate,
   boundary,
   inclusive,
 }: {
   stocks: StockDefinition[];
   transactions: StockTransaction[];
-  prices: Map<string, HistoricalPoint[]>;
-  usdIls: HistoricalPoint[];
+  getMarketPrice: (symbol: string) => number | null;
+  usdRate: number | null;
   boundary: string;
   inclusive: boolean;
 }): Map<string, number> {
   const result = new Map<string, number>();
-  const usdRate = latestBoundaryPrice(usdIls, boundary, inclusive);
   for (const stock of stocks) {
-    const price =
-      stock.source === "manual"
-        ? latestManualPrice(transactions, stock.symbol, boundary, inclusive)
-        : latestBoundaryPrice(prices.get(stock.symbol), boundary, inclusive);
+    if (stock.source === "manual") {
+      const price = latestManualPrice(
+        transactions,
+        stock.symbol,
+        boundary,
+        inclusive,
+      );
+      if (price && price > 0) result.set(stock.symbol, price);
+      continue;
+    }
+    const price = getMarketPrice(stock.symbol);
     if (!(price && price > 0)) continue;
     if (stock.currency === "USD") {
       if (usdRate && usdRate > 0) result.set(stock.symbol, price * usdRate);
@@ -595,11 +588,16 @@ async function calculatePeriods(
   definitions: { label: string; startDate: string; endDate: string }[],
   stocks: StockDefinition[],
   transactions: StockTransaction[],
+  currentYear: number,
+  openingSnapshot: StockYearEndPrices,
 ): Promise<PortfolioPeriodPerformance[]> {
   if (definitions.length === 0) return [];
+  const yearStart = `${currentYear}-01-01`;
   const earliest = definitions.reduce(
     (value, definition) =>
-      definition.startDate < value ? definition.startDate : value,
+      definition.startDate !== yearStart && definition.startDate < value
+        ? definition.startDate
+        : value,
     definitions[0].startDate,
   );
   const latest = definitions.reduce(
@@ -622,21 +620,28 @@ async function calculatePeriods(
   );
 
   return definitions.map((definition) => {
+    const atYearStart = definition.startDate === yearStart;
     const openingPricesILS = buildBoundaryPricesILS({
       stocks: relevantStocks,
       transactions,
-      prices,
-      usdIls,
       boundary: definition.startDate,
       inclusive: false,
+      getMarketPrice: (symbol) =>
+        atYearStart
+          ? (openingSnapshot.prices.get(symbol) ?? null)
+          : latestBoundaryPrice(prices.get(symbol), definition.startDate, false),
+      usdRate: atYearStart
+        ? openingSnapshot.usdToIls
+        : latestBoundaryPrice(usdIls, definition.startDate, false),
     });
     const closingPricesILS = buildBoundaryPricesILS({
       stocks: relevantStocks,
       transactions,
-      prices,
-      usdIls,
       boundary: definition.endDate,
       inclusive: true,
+      getMarketPrice: (symbol) =>
+        latestBoundaryPrice(prices.get(symbol), definition.endDate, true),
+      usdRate: latestBoundaryPrice(usdIls, definition.endDate, true),
     });
     return computePeriodPerformance({
       ...definition,
@@ -645,6 +650,61 @@ async function calculatePeriods(
       closingPricesILS,
     });
   });
+}
+
+function createYearEndPriceLoader(
+  stocks: StockDefinition[],
+  allTransactions: StockTransaction[],
+) {
+  const snapshots = new Map<number, Promise<StockYearEndPrices>>();
+  return (year: number) => {
+    const existing = snapshots.get(year);
+    if (existing) return existing;
+    const snapshot = loadYearEndPrices(year, stocks, allTransactions);
+    snapshots.set(year, snapshot);
+    return snapshot;
+  };
+}
+
+type LoadYearEndPrices = ReturnType<typeof createYearEndPriceLoader>;
+
+async function calculateAnnualPeriod(
+  year: number,
+  stocks: StockDefinition[],
+  transactions: StockTransaction[],
+  loadPrices: LoadYearEndPrices,
+): Promise<PortfolioPeriodPerformance> {
+  async function pricesInILS(closingYear: number) {
+    const snapshot = await loadPrices(closingYear);
+    return buildBoundaryPricesILS({
+      stocks,
+      transactions,
+      boundary: `${closingYear}-12-31`,
+      inclusive: true,
+      getMarketPrice: (symbol) => snapshot.prices.get(symbol) ?? null,
+      usdRate: snapshot.usdToIls,
+    });
+  }
+  const [openingPricesILS, closingPricesILS] = await Promise.all([
+    pricesInILS(year - 1),
+    pricesInILS(year),
+  ]);
+  return computePeriodPerformance({
+    label: String(year),
+    startDate: `${year}-01-01`,
+    endDate: `${year}-12-31`,
+    transactions,
+    openingPricesILS,
+    closingPricesILS,
+  });
+}
+
+function annualPerformanceFingerprint(
+  year: number,
+  transactions: StockTransaction[],
+): string {
+  // Recalculate results saved before annual and YTD used shared closing prices.
+  return `year-end-v1:${stockTransactionFingerprint(transactions, `${year}-12-31`)}`;
 }
 
 function toAnnualPerformance(
@@ -670,11 +730,12 @@ async function calculateAnnualDrafts(
   transactions: StockTransaction[],
   scope: InvestmentTerm | "all",
   existingByYear: Map<number, AnnualPortfolioPerformance>,
+  loadPrices: LoadYearEndPrices,
 ): Promise<AnnualPortfolioPerformance[]> {
   const fingerprints = new Map(
     years.map((year) => [
       year,
-      stockTransactionFingerprint(transactions, `${year}-12-31`),
+      annualPerformanceFingerprint(year, transactions),
     ]),
   );
   const yearsToCalculate = years.filter((year) => {
@@ -683,18 +744,9 @@ async function calculateAnnualDrafts(
   });
   const calculated: PortfolioPeriodPerformance[] = [];
   for (const year of yearsToCalculate) {
-    const [performance] = await calculatePeriods(
-      [
-        {
-          label: String(year),
-          startDate: `${year}-01-01`,
-          endDate: `${year}-12-31`,
-        },
-      ],
-      stocks,
-      transactions,
+    calculated.push(
+      await calculateAnnualPeriod(year, stocks, transactions, loadPrices),
     );
-    calculated.push(performance);
   }
   const calculatedByYear = new Map(
     calculated.map((performance) => [
@@ -730,23 +782,18 @@ export async function calculateAnnualPortfolioPerformance(
     ? allTransactions.filter((tx) => tx.term === term)
     : allTransactions;
   const scope = term ?? "all";
-  const [performance] = await calculatePeriods(
-    [
-      {
-        label: String(year),
-        startDate: `${year}-01-01`,
-        endDate: `${year}-12-31`,
-      },
-    ],
+  const performance = await calculateAnnualPeriod(
+    year,
     config.stocks,
     transactions,
+    createYearEndPriceLoader(config.stocks, allTransactions),
   );
   return toAnnualPerformance(
     performance,
     year,
     scope,
     "final",
-    stockTransactionFingerprint(transactions, `${year}-12-31`),
+    annualPerformanceFingerprint(year, transactions),
   );
 }
 
@@ -763,12 +810,21 @@ export async function getPortfolioReturns(
     : allTransactions;
   if (transactions.length === 0) return { periods: [], annual: [] };
 
-  const today = localISODate();
+  const today = stockMarketDate();
   const currentYear = Number(today.slice(0, 4));
   const liveDefinitions = [
     { label: "7 ימים", startDate: shiftISODate(today, -7), endDate: today },
     { label: "30 ימים", startDate: shiftISODate(today, -30), endDate: today },
-    { label: "90 ימים", startDate: shiftISODate(today, -90), endDate: today },
+    {
+      label: "3 חודשים",
+      startDate: shiftISODateMonths(today, -3),
+      endDate: today,
+    },
+    {
+      label: "6 חודשים",
+      startDate: shiftISODateMonths(today, -6),
+      endDate: today,
+    },
     {
       label: "מתחילת החודש",
       startDate: `${today.slice(0, 8)}01`,
@@ -799,14 +855,24 @@ export async function getPortfolioReturns(
       .map((record) => [record.year, record]),
   );
 
+  const loadPrices = createYearEndPriceLoader(config.stocks, allTransactions);
   const [periods, annual] = await Promise.all([
-    calculatePeriods(liveDefinitions, config.stocks, transactions),
+    loadPrices(currentYear - 1).then((snapshot) =>
+      calculatePeriods(
+        liveDefinitions,
+        config.stocks,
+        transactions,
+        currentYear,
+        snapshot,
+      ),
+    ),
     calculateAnnualDrafts(
       years,
       config.stocks,
       transactions,
       scope,
       existingByYear,
+      loadPrices,
     ),
   ]);
   return { periods, annual };

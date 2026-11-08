@@ -1,6 +1,7 @@
 "use client";
 
 import type { PortfolioPeriodPerformance, PortfolioReturns } from "@/lib/types";
+import { stockMarketDate } from "@/lib/stock-utils";
 import { formatCurrency } from "@/lib/utils";
 
 interface Props {
@@ -61,13 +62,17 @@ export function StockAnnualStats({ returns, ytdOverride }: Props) {
         : period,
     ]),
   );
-  const firstRow = ["7 ימים", "30 ימים", "90 ימים"]
+  const periods = [
+    "7 ימים",
+    "30 ימים",
+    "מתחילת החודש",
+    "3 חודשים",
+    "6 חודשים",
+    "מתחילת השנה",
+  ]
     .map((label) => periodsByLabel.get(label))
     .filter((item): item is PortfolioPeriodPerformance => Boolean(item));
-  const secondRow = ["מתחילת החודש", "מתחילת השנה"]
-    .map((label) => periodsByLabel.get(label))
-    .filter((item): item is PortfolioPeriodPerformance => Boolean(item));
-  const currentYear = new Date().getFullYear();
+  const currentYear = Number(stockMarketDate().slice(0, 4));
   const currentYearPerformance = periodsByLabel.get("מתחילת השנה");
   const annual = [
     ...(currentYearPerformance
@@ -91,16 +96,8 @@ export function StockAnnualStats({ returns, ytdOverride }: Props) {
     <div className="card rounded-3 p-4">
       <h6 className="fw-bold mb-4 text-center">תשואות</h6>
 
-      <div className="row g-0 mb-3">
-        {firstRow.map((item) => (
-          <div key={item.label} className="col border p-3">
-            <PerformanceValue performance={item} />
-          </div>
-        ))}
-      </div>
-
-      <div className="row g-0 mb-4">
-        {secondRow.map((item) => (
+      <div className="row row-cols-2 row-cols-md-3 g-0 gy-3 mb-4">
+        {periods.map((item) => (
           <div key={item.label} className="col border p-3">
             <PerformanceValue performance={item} />
           </div>
@@ -130,25 +127,12 @@ export function StockAnnualStats({ returns, ytdOverride }: Props) {
                     ) : (
                       <div className="row g-0 border-top mt-2 pt-2 text-center stock-annual-metrics">
                         <div className="col-4 px-1">
-                          <div className="text-muted small">תשואה</div>
-                          <strong
-                            className="d-block"
-                            style={{ color }}
-                            dir="ltr"
-                          >
-                            {isPositive ? "+" : ""}
-                            {item.returnPercent.toFixed(2)}%
-                          </strong>
-                        </div>
-                        <div className="col-4 px-1 border-start border-end">
-                          <div className="text-muted small">
-                            כסף שהוכנס בשנה
-                          </div>
+                          <div className="text-muted small">כסף שהוכנס בשנה</div>
                           <strong className="d-block" dir="ltr">
                             {formatCurrency(item.purchasesILS ?? 0)}
                           </strong>
                         </div>
-                        <div className="col-4 px-1">
+                        <div className="col-4 px-1 border-start border-end">
                           <div className="text-muted small">רווח/הפסד</div>
                           <strong
                             className="d-block"
@@ -157,6 +141,17 @@ export function StockAnnualStats({ returns, ytdOverride }: Props) {
                           >
                             {isPositive ? "+" : ""}
                             {formatCurrency(item.profitLossILS ?? 0)}
+                          </strong>
+                        </div>
+                        <div className="col-4 px-1">
+                          <div className="text-muted small">תשואה</div>
+                          <strong
+                            className="d-block"
+                            style={{ color }}
+                            dir="ltr"
+                          >
+                            {isPositive ? "+" : ""}
+                            {item.returnPercent.toFixed(2)}%
                           </strong>
                         </div>
                       </div>

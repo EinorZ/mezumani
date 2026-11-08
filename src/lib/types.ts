@@ -370,6 +370,12 @@ export interface PortfolioReturns {
   annual: AnnualPortfolioPerformance[];
 }
 
+export interface StockYearEndPrices {
+  /** Prices in each instrument's quote currency. */
+  prices: Map<string, number>;
+  usdToIls: number | null;
+}
+
 export interface StockPortfolioTotals {
   totalValueILS: number;
   totalInvestedILS: number;

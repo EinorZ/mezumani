@@ -11,6 +11,16 @@ export interface HoldingYtdGain {
   percent: number;
 }
 
+/** Use the same calendar date on local and production servers. */
+export function stockMarketDate(date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jerusalem",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
 /** Parse DD/MM/YY transaction dates into a comparable YYYY-MM-DD value. */
 export function transactionDateToISO(
   dateStr: string,

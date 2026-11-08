@@ -66,6 +66,7 @@ import {
 import { HEBREW_MONTHS } from "./constants";
 import { OWNER_LABELS, classifySheet } from "./utils";
 import { withTransactionYear } from "./transaction-dates";
+import { stockMarketDate } from "./stock-utils";
 import {
   ensurePensionSheet,
   getPensionFunds,
@@ -1001,7 +1002,7 @@ export async function finalizeAnnualPerformanceAction(
   term?: InvestmentTerm,
 ): Promise<AnnualPortfolioPerformance> {
   assertInteger(year, "year");
-  if (year < 2000 || year >= new Date().getFullYear()) {
+  if (year < 2000 || year >= Number(stockMarketDate().slice(0, 4))) {
     throw new ActionInputError("year", "אפשר לסגור רק שנה שהסתיימה");
   }
   if (term !== undefined) assertEnum(term, "term", INVESTMENT_TERMS);

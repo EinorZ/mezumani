@@ -62,6 +62,7 @@ export const SETTINGS_RANGE_YEAR_RETURN_PERCENTS = "Q2:Q100";
 
 export const STOCKS_SHEET_NAME = "מניות";
 export const ANNUAL_PERFORMANCE_SHEET_NAME = "ביצועים שנתיים";
+export const STOCK_YEAR_END_PRICES_SHEET_NAME = "מחירי סוף שנה";
 
 export const ANNUAL_PERFORMANCE_HEADERS = [
   "שנה",
