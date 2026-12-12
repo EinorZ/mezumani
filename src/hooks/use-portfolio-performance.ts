@@ -1,10 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type {
-  InvestmentTerm,
-  PortfolioReturns,
-} from "@/lib/types";
+import type { InvestmentTerm, PortfolioReturns } from "@/lib/types";
 import {
   finalizeAnnualPerformanceAction,
   getPortfolioReturnsAction,
@@ -14,6 +11,7 @@ interface Options {
   initialReturns: PortfolioReturns | null;
   term: InvestmentTerm | "all";
   enabled: boolean;
+  revision?: string;
 }
 
 /**
@@ -24,6 +22,7 @@ export function usePortfolioPerformance({
   initialReturns,
   term,
   enabled,
+  revision,
 }: Options) {
   const [returns, setReturns] = useState<PortfolioReturns | null>(
     initialReturns ?? null,
@@ -57,7 +56,7 @@ export function usePortfolioPerformance({
     return () => {
       active = false;
     };
-  }, [term, enabled]);
+  }, [term, enabled, revision]);
 
   async function finalizeYear(year: number) {
     const apiTerm = term === "all" ? undefined : term;

@@ -249,7 +249,6 @@ export function TransactionTable({
     setBulkCard,
     toggleRow,
     selectAll,
-    selectRows,
     clearSelection,
   } = useBulkSelection(filteredRows);
 
@@ -258,14 +257,6 @@ export function TransactionTable({
     setBulkVacationDest("");
     setBulkVacationCategory("");
   }
-
-  const invalidVacationCategoryRows = useMemo(() => {
-    if (!isVacation || vacationCategories.length === 0) return [];
-    const validCategories = new Set(vacationCategories.map((c) => c.name));
-    return sortedRows.filter(
-      (t) => t.row >= 0 && !validCategories.has(t.category),
-    );
-  }, [isVacation, sortedRows, vacationCategories]);
 
   // Derive unique categories and cards from current transactions for filter options
   const activeCategories = useMemo(() => {
@@ -659,25 +650,6 @@ export function TransactionTable({
             className="btn-close"
             onClick={() => setError(null)}
           />
-        </div>
-      )}
-
-      {invalidVacationCategoryRows.length > 0 && (
-        <div className="alert alert-warning py-2 small d-flex align-items-center justify-content-between gap-2 flex-wrap">
-          <span>
-            {invalidVacationCategoryRows.length} הוצאות עם קטגוריה שאינה
-            קטגוריית טיול
-          </span>
-          <button
-            type="button"
-            className="btn btn-sm btn-outline-dark"
-            onClick={() => {
-              clearFilters();
-              selectRows(invalidVacationCategoryRows);
-            }}
-          >
-            בחר לתיקון קטגוריה
-          </button>
         </div>
       )}
 

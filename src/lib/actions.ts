@@ -36,6 +36,7 @@ import {
   batchUpdateFields,
   batchToggleTentativeFlag,
   setMonthDone,
+  setVacationDone,
   addIncomeSource,
   updateIncomeSource,
   removeIncomeSource,
@@ -758,6 +759,13 @@ export async function toggleMonthDoneAction(sheetTitle: string, done: boolean) {
   assertBoolean(done, "done");
   await setMonthDone(sheetTitle, done);
   revalidatePath("/");
+}
+
+export async function toggleVacationDoneAction(sheetTitle: string, done: boolean) {
+  assertSheetTitle(sheetTitle);
+  assertBoolean(done, "done");
+  await setVacationDone(sheetTitle, done);
+  revalidatePath("/", "layout");
 }
 
 // ──────────────────────────────────────────

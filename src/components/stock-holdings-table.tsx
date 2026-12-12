@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { Plus, ChevronDown, ChevronUp } from "lucide-react";
+import { Plus, ChevronDown, ChevronUp, Pencil } from "lucide-react";
 import { formatCurrency, formatNumber } from "@/lib/utils";
-import type { StockHolding } from "@/lib/types";
+import type { StockHolding, StockTransaction } from "@/lib/types";
 import {
   TERM_COLORS,
   TERM_TEXT_COLORS,
@@ -16,8 +16,13 @@ type SortDir = "asc" | "desc";
 interface Props {
   holdings: StockHolding[];
   onAddTransaction: () => void;
+  onEditTransaction: (transaction: StockTransaction) => void;
 }
-export function StockHoldingsTable({ holdings, onAddTransaction }: Props) {
+export function StockHoldingsTable({
+  holdings,
+  onAddTransaction,
+  onEditTransaction,
+}: Props) {
   const [open, setOpen] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("value");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
@@ -227,7 +232,11 @@ export function StockHoldingsTable({ holdings, onAddTransaction }: Props) {
                 />
                 {!collapsedGroups.has(g.label) &&
                   g.holdings.map((h) => (
-                    <HoldingRow key={`${h.symbol}-${h.term}`} holding={h} />
+                    <HoldingRow
+                      key={`${h.symbol}-${h.term}`}
+                      holding={h}
+                      onEditTransaction={onEditTransaction}
+                    />
                   ))}
               </div>
             ))}
@@ -265,7 +274,11 @@ export function StockHoldingsTable({ holdings, onAddTransaction }: Props) {
                 </div>
                 {!collapsedGroups.has(g.label) &&
                   g.holdings.map((h) => (
-                    <HoldingCard key={`${h.symbol}-${h.term}-m`} holding={h} />
+                    <HoldingCard
+                      key={`${h.symbol}-${h.term}-m`}
+                      holding={h}
+                      onEditTransaction={onEditTransaction}
+                    />
                   ))}
               </div>
             ))}
@@ -281,7 +294,7 @@ export function StockHoldingsTable({ holdings, onAddTransaction }: Props) {
   );
 }
 
-function HoldingRow({ holding: h }: { holding: StockHolding }) {
+function HoldingRow({ holding: h, onEditTransaction }: HoldingProps) {
   const [expanded, setExpanded] = useState(false);
   const isPositive = h.profitLoss >= 0;
   const pnlColor = isPositive ? "#198754" : "#dc3545";
@@ -440,6 +453,10 @@ function HoldingRow({ holding: h }: { holding: StockHolding }) {
             >
               <span style={{ flex: 2, paddingRight: "1.25rem" }}>
                 {tx.date}
+                <EditTransactionButton
+                  transaction={tx}
+                  onEdit={onEditTransaction}
+                />
               </span>
               <span style={{ flex: 0.7 }} />
               <span style={{ flex: 0.7 }}>{formatNumber(tx.quantity)}</span>
@@ -615,7 +632,7 @@ function LabelGroupHeader({
   );
 }
 
-function HoldingCard({ holding: h }: { holding: StockHolding }) {
+function HoldingCard({ holding: h, onEditTransaction }: HoldingProps) {
   const [expanded, setExpanded] = useState(false);
   const isPositive = h.profitLoss >= 0;
   const pnlColor = isPositive ? "#198754" : "#dc3545";
@@ -717,7 +734,13 @@ function HoldingCard({ holding: h }: { holding: StockHolding }) {
                 className="d-flex justify-content-between small py-1"
                 style={{ fontSize: "0.75rem" }}
               >
-                <span className="text-muted">{tx.date}</span>
+                <span className="text-muted">
+                  {tx.date}
+                  <EditTransactionButton
+                    transaction={tx}
+                    onEdit={onEditTransaction}
+                  />
+                </span>
                 <span>
                   {formatNumber(tx.quantity)} x{" "}
                   {formatCurrency(tx.pricePerUnitILS)}
@@ -731,5 +754,34 @@ function HoldingCard({ holding: h }: { holding: StockHolding }) {
         )}
       </div>
     </div>
+  );
+}
+
+interface HoldingProps {
+  holding: StockHolding;
+  onEditTransaction: (transaction: StockTransaction) => void;
+}
+
+function EditTransactionButton({
+  transaction,
+  onEdit,
+}: {
+  transaction: StockTransaction;
+  onEdit: (transaction: StockTransaction) => void;
+}) {
+  const label = `עריכת עסקה מ־${transaction.date}`;
+  return (
+    <button
+      type="button"
+      className="btn btn-sm p-1 ms-2 text-muted"
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        event.stopPropagation();
+        onEdit(transaction);
+      }}
+    >
+      <Pencil size={12} aria-hidden="true" />
+    </button>
   );
 }

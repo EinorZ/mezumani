@@ -281,10 +281,8 @@ export async function getMonthlyData(
   };
 }
 
-/**
- * Fetch annual summary data by computing from all monthly sheet transactions.
- */
-export async function setMonthDone(title: string, done: boolean) {
+// Monthly and vacation sheets both reserve G1 for their completion flag.
+async function setSheetDone(title: string, done: boolean) {
   const sheets = getSheets();
   await sheets.spreadsheets.values.update({
     spreadsheetId: SPREADSHEET_ID,
@@ -294,7 +292,7 @@ export async function setMonthDone(title: string, done: boolean) {
   });
 }
 
-export async function isMonthDone(title: string): Promise<boolean> {
+async function isSheetDone(title: string): Promise<boolean> {
   const sheets = getSheets();
   const res = await sheets.spreadsheets.values.get({
     spreadsheetId: SPREADSHEET_ID,
@@ -303,31 +301,36 @@ export async function isMonthDone(title: string): Promise<boolean> {
   return res.data.values?.[0]?.[0] === "done";
 }
 
-/**
- * Batch-fetch done flags for multiple monthly sheets.
- * Returns a Map from sheetId to boolean.
- */
-export async function batchGetMonthsDone(
-  monthlySheets: SheetInfo[],
+export const setMonthDone = setSheetDone;
+export const isMonthDone = isSheetDone;
+export const setVacationDone = setSheetDone;
+export const isVacationDone = isSheetDone;
+
+/** Batch-fetch completion flags, keyed by sheetId. */
+async function batchGetSheetsDone(
+  targetSheets: SheetInfo[],
 ): Promise<Map<number, boolean>> {
   const result = new Map<number, boolean>();
-  if (monthlySheets.length === 0) return result;
+  if (targetSheets.length === 0) return result;
 
   const sheets = getSheets();
-  const ranges = monthlySheets.map((s) => `'${s.title}'!G1`);
+  const ranges = targetSheets.map((s) => `'${s.title}'!G1`);
   const res = await sheets.spreadsheets.values.batchGet({
     spreadsheetId: SPREADSHEET_ID,
     ranges,
   });
   const valueRanges = res.data.valueRanges ?? [];
 
-  for (let i = 0; i < monthlySheets.length; i++) {
+  for (let i = 0; i < targetSheets.length; i++) {
     const done = valueRanges[i]?.values?.[0]?.[0] === "done";
-    result.set(monthlySheets[i].sheetId, done);
+    result.set(targetSheets[i].sheetId, done);
   }
 
   return result;
 }
+
+export const batchGetMonthsDone = batchGetSheetsDone;
+export const batchGetVacationsDone = batchGetSheetsDone;
 
 export async function getAnnualData(yearSuffix: number): Promise<AnnualData> {
   const sheets = getSheets();
@@ -1967,10 +1970,11 @@ export async function getVacationData(title: string): Promise<VacationData> {
     .sort((a, b) => b.amount - a.amount);
 
   // Month breakdown
+  const vacationYear = classifySheet(0, title).year;
   const monthMap = new Map<string, number>();
   for (const t of transactions) {
     if (t.date) {
-      const monthKey = extractMonthFromDate(t.date);
+      const monthKey = extractMonthFromDate(t.date, vacationYear);
       if (monthKey) {
         monthMap.set(monthKey, (monthMap.get(monthKey) ?? 0) + t.amount);
       }
@@ -2171,7 +2175,9 @@ export async function getVacationRowsForMonth(
       const date = row[0] ?? "";
       const txAmount = parseNumber(row[2]);
       if (date && txAmount) {
-        const monthKey = extractMonthFromDate(date);
+        // Legacy dates omit the year; use the vacation's year, not today's.
+        // Explicit payment years still take precedence for advance payments.
+        const monthKey = extractMonthFromDate(date, vacationSheets[i].year);
         if (monthKey === monthTitle) {
           amount += txAmount;
         }

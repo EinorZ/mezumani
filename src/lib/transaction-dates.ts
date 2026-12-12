@@ -14,7 +14,7 @@ export function withTransactionYear(
   return `${match[1]}/${match[2]}/${fullYear}`;
 }
 
-/** Legacy yearless dates retain their current-year interpretation. */
+/** Resolve yearless dates using the supplied source year. */
 export function extractMonthFromDate(
   date: string,
   fallbackYear = new Date().getFullYear(),

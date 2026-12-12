@@ -9,11 +9,12 @@ const writes: Write[] = [];
 const cleared: string[] = [];
 const operations: string[] = [];
 let fixtureRows: string[][] = [];
+let fixtureGetRows: string[][] = [];
 let failWrite = false;
 const sheets = {
   spreadsheets: {
     values: {
-      get: async () => ({ data: { values: [] } }),
+      get: async () => ({ data: { values: fixtureGetRows } }),
       batchGet: async () => ({
         data: { valueRanges: [{ values: fixtureRows }] },
       }),
@@ -82,6 +83,7 @@ beforeEach(() => {
   cleared.length = 0;
   operations.length = 0;
   fixtureRows = [];
+  fixtureGetRows = [];
   failWrite = false;
 });
 
@@ -182,4 +184,36 @@ test("a 2027 vacation contributes its payments to their respective 2026 and 2027
   assert.equal(in2026[0].amount, 1200);
   assert.equal(in2027[0].amount, 800);
   assert.equal(in2026[0].vacationName, "Italy 27");
+});
+
+test("yearless Paris 25 payments stay in 2025 and stale 2026 summaries are cleared", async () => {
+  fixtureRows = [
+    ["6/11", "Hotel", "2000"],
+    ["07.11", "Restaurant", "513"],
+  ];
+  const vacations = [
+    { sheetId: 25, title: "פריז 25", type: "vacation" as const, year: 25 },
+  ];
+  const in2025 = await adapter.getVacationRowsForMonth("נובמבר 25", vacations);
+  const in2026 = await adapter.getVacationRowsForMonth("נובמבר 26", vacations);
+  assert.equal(in2025[0].amount, 2513);
+  assert.deepEqual(in2026, []);
+
+  fixtureGetRows = [["", "פריז 25", "2513", "חופשה", "", "auto:vacation:פריז 25"]];
+  await adapter.syncVacationRowsToMonthSheet("נובמבר 26", in2026);
+  assert.deepEqual(writes, [
+    { range: "'נובמבר 26'!A2:F2", values: [["", "", "", "", "", ""]] },
+  ]);
+});
+
+test("vacation month breakdown uses the vacation year only for yearless dates", async () => {
+  fixtureGetRows = [
+    ["6/11", "Hotel", "2513"],
+    ["7/11/2026", "Later payment", "100"],
+  ];
+  const data = await adapter.getVacationData("פריז 25");
+  assert.deepEqual(data.monthBreakdown, [
+    { month: "נובמבר 25", amount: 2513 },
+    { month: "נובמבר 26", amount: 100 },
+  ]);
 });

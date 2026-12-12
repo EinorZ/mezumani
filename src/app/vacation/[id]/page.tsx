@@ -3,6 +3,7 @@ import { TransactionTable } from "@/components/transaction-table";
 import { CategoryChart } from "@/components/category-chart";
 import { SummaryCards } from "@/components/summary-cards";
 import { PageConfigProvider } from "@/contexts/page-config-context";
+import { VacationDoneToggle } from "@/components/vacation-done-toggle";
 import { VacationTitleEditor } from "@/components/vacation-title-editor";
 
 interface VacationPageProps {
@@ -19,6 +20,7 @@ export default async function VacationPage({ params }: VacationPageProps) {
     colorMap,
     config,
     data,
+    isDone,
     title,
   } = await loadVacationPage(sheetId);
 
@@ -31,8 +33,13 @@ export default async function VacationPage({ params }: VacationPageProps) {
       categoryNames={categoryNames}
     >
       <div className="page-shell">
-        <div className="page-header mb-4">
-          <VacationTitleEditor sheetId={sheetId} title={title} pagePath={`/vacation/${id}`} />
+        <div className="page-header mb-4 d-flex justify-content-between align-items-center">
+          <VacationTitleEditor
+            sheetId={sheetId}
+            title={title}
+            pagePath={`/vacation/${id}`}
+          />
+          <VacationDoneToggle sheetTitle={title} initialDone={isDone} />
         </div>
 
         <SummaryCards

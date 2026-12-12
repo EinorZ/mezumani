@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import {
   TrendingUp,
   TrendingDown,
@@ -16,6 +17,7 @@ import { formatCurrency, formatCurrencyCompact } from "@/lib/utils";
 import type {
   StockDashboardData,
   StockConfig,
+  StockTransaction,
   InvestmentTerm,
   PortfolioReturns,
 } from "@/lib/types";
@@ -44,6 +46,10 @@ export function StockDashboard({
   portfolioReturns,
   renderedAt,
 }: Props) {
+  const router = useRouter();
+  const [refreshingAfterSave, startSaveRefresh] = useTransition();
+  const [transactionSaved, setTransactionSaved] = useState(false);
+
   const labelMap = Object.fromEntries(
     config.stocks.filter((s) => s.label).map((s) => [s.symbol, s.label]),
   );
@@ -54,6 +60,8 @@ export function StockDashboard({
   );
   // Only show tabs for terms that have goals defined in settings
   const goalTerms = [...new Set(config.goals.map((g) => g.term))];
+  const [editingTransaction, setEditingTransaction] =
+    useState<StockTransaction>();
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelDefaults, setPanelDefaults] = useState<{
     symbol?: string;
@@ -73,6 +81,7 @@ export function StockDashboard({
     initialReturns: portfolioReturns ?? null,
     term: viewTerm,
     enabled: perfOpen,
+    revision: renderedAt,
   });
 
   const { totals, usdToIls, usdToIlsError, lastUpdated } = data;
@@ -82,9 +91,24 @@ export function StockDashboard({
   ).length;
 
   function openPanel(defaults?: { symbol?: string; type?: "קניה" | "מכירה" }) {
+    setTransactionSaved(false);
+    setEditingTransaction(undefined);
     setPanelDefaults(defaults ?? {});
     setPanelOpen(true);
   }
+
+  function handleTransactionSaved() {
+    setTransactionSaved(true);
+    startSaveRefresh(() => router.refresh());
+  }
+
+  const saveStatus = transactionSaved ? (
+    <div className="alert alert-success py-2 px-3 mb-3 small" role="status">
+      {refreshingAfterSave
+        ? "השינויים נשמרו. מעדכן את התיק..."
+        : "השינויים נשמרו והתיק עודכן."}
+    </div>
+  ) : null;
 
   const lastUpdatedDate = new Date(lastUpdated);
   const minutesAgo = Math.floor(
@@ -98,6 +122,7 @@ export function StockDashboard({
         <div className="page-header mb-4">
           <h1 className="h4 fw-bold mb-0">תיק מניות</h1>
         </div>
+        {saveStatus}
         <div className="text-center py-5">
           <BarChart3 size={48} className="text-muted mb-3" />
           <h5 className="text-muted mb-2">עדיין אין עסקאות מניות</h5>
@@ -113,6 +138,8 @@ export function StockDashboard({
           <StockAddPanel
             config={config}
             defaults={panelDefaults}
+            transaction={editingTransaction}
+            onSaved={handleTransactionSaved}
             onClose={() => setPanelOpen(false)}
           />
         )}
@@ -371,10 +398,17 @@ export function StockDashboard({
         </div>
       </div>
 
+      {saveStatus}
+
       {/* Holdings table */}
       <StockHoldingsTable
         holdings={viewHoldings}
         onAddTransaction={() => openPanel()}
+        onEditTransaction={(transaction) => {
+          setTransactionSaved(false);
+          setEditingTransaction(transaction);
+          setPanelOpen(true);
+        }}
       />
 
       {/* Collapsible performance section */}
@@ -428,6 +462,8 @@ export function StockDashboard({
         <StockAddPanel
           config={config}
           defaults={panelDefaults}
+          transaction={editingTransaction}
+          onSaved={handleTransactionSaved}
           onClose={() => setPanelOpen(false)}
         />
       )}

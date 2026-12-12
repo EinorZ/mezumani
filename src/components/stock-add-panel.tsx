@@ -2,8 +2,16 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { StockConfig, TransactionType, InvestmentTerm } from "@/lib/types";
-import { addStockTransactionAction } from "@/lib/actions";
+import type {
+  StockConfig,
+  StockTransaction,
+  TransactionType,
+  InvestmentTerm,
+} from "@/lib/types";
+import {
+  addStockTransactionAction,
+  editStockTransactionAction,
+} from "@/lib/actions";
 import {
   ALL_TERMS,
   TERM_LABELS_SHORT,
@@ -19,28 +27,62 @@ interface Props {
     symbol?: string;
     type?: TransactionType;
   };
+  transaction?: StockTransaction;
   onClose: () => void;
+  onSaved?: () => void;
 }
 
-export function StockAddPanel({ config, defaults, onClose }: Props) {
+export function StockAddPanel({
+  config,
+  defaults,
+  transaction,
+  onClose,
+  onSaved,
+}: Props) {
   // Terms ordered by ALL_TERMS, sourced from configured goals (amount optional)
-  const availableTerms = ALL_TERMS.filter((t) =>
-    config.goals.some((g) => g.term === t),
+  const availableTerms = ALL_TERMS.filter(
+    (t) => config.goals.some((g) => g.term === t) || transaction?.term === t,
   );
   const defaultTerm: InvestmentTerm = availableTerms.includes("ארוך")
     ? "ארוך"
     : (availableTerms[0] ?? "ארוך");
 
-  const [type, setType] = useState<TransactionType>(defaults?.type ?? "קניה");
-  const [symbol, setSymbol] = useState(defaults?.symbol ?? "");
-  const [quantity, setQuantity] = useState("");
-  const [pricePerShare, setPricePerShare] = useState("");
-  const [totalPrice, setTotalPrice] = useState("");
-  const [date, setDate] = useState(getTodayStr());
-  const [term, setTerm] = useState<InvestmentTerm>(defaultTerm);
-  const [bank, setBank] = useState(config.brokers[0]?.name ?? "");
-  const [tax, setTax] = useState("");
-  const [comment, setComment] = useState("");
+  const [type, setType] = useState<TransactionType>(
+    transaction?.type ?? defaults?.type ?? "קניה",
+  );
+  const [symbol, setSymbol] = useState(
+    transaction?.symbol ?? defaults?.symbol ?? "",
+  );
+  const [quantity, setQuantity] = useState(
+    transaction ? String(transaction.quantity) : "",
+  );
+  const [pricePerShare, setPricePerShare] = useState(
+    transaction
+      ? String(
+          transaction.pricePerUnitILS *
+            (transaction.currency === "ILS" ? 100 : 1),
+        )
+      : "",
+  );
+  const [totalPrice, setTotalPrice] = useState(
+    transaction
+      ? (transaction.pricePerUnitILS * transaction.quantity).toFixed(2)
+      : "",
+  );
+  const [date, setDate] = useState(
+    transaction ? toInputDate(transaction.date) : getTodayStr(),
+  );
+  const [term, setTerm] = useState<InvestmentTerm>(
+    transaction?.term ?? defaultTerm,
+  );
+  const [bank, setBank] = useState(
+    transaction?.bank ?? config.brokers[0]?.name ?? "",
+  );
+  const [tax, setTax] = useState(
+    transaction ? String(transaction.purchaseFee) : "",
+  );
+  const [comment, setComment] = useState(transaction?.notes ?? "");
+  const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -48,7 +90,11 @@ export function StockAddPanel({ config, defaults, onClose }: Props) {
   const formId = useId();
 
   const selectedStock = config.stocks.find((s) => s.symbol === symbol);
-  const isILS = selectedStock?.currency === "ILS";
+  const currency =
+    transaction?.symbol === symbol
+      ? transaction.currency
+      : (selectedStock?.currency ?? "ILS");
+  const isILS = currency === "ILS";
 
   function handlePricePerShareChange(val: string) {
     setPricePerShare(val);
@@ -89,25 +135,33 @@ export function StockAddPanel({ config, defaults, onClose }: Props) {
 
     setSubmitting(true);
     setSuccess(false);
+    setError("");
     try {
       // Convert YYYY-MM-DD to DD/MM/YY for Google Sheets
       const [y, m, d] = date.split("-");
       const sheetDate = `${d}/${m}/${y.slice(2)}`;
       const rawPrice = parseFloat(pricePerShare) || 0;
-      const priceILS =
-        selectedStock?.currency === "ILS" ? rawPrice / 100 : rawPrice;
-      await addStockTransactionAction(
+      const priceILS = isILS ? rawPrice / 100 : rawPrice;
+      const args = [
         sheetDate,
         type,
         symbol,
         parseFloat(quantity) || 0,
         priceILS,
-        selectedStock?.currency ?? "ILS",
+        currency,
         term,
         bank,
         parseFloat(tax) || 0,
         comment,
-      );
+      ] as const;
+      if (transaction) {
+        await editStockTransactionAction(transaction.row, ...args);
+        onSaved?.();
+        onClose();
+        return;
+      }
+      await addStockTransactionAction(...args);
+      onSaved?.();
       setSuccess(true);
       // Reset form for next entry
       setQuantity("");
@@ -116,6 +170,8 @@ export function StockAddPanel({ config, defaults, onClose }: Props) {
       setTax("");
       setComment("");
       setTimeout(() => setSuccess(false), 3000);
+    } catch {
+      setError("שמירת העסקה נכשלה. נסה שוב.");
     } finally {
       setSubmitting(false);
     }
@@ -153,7 +209,11 @@ export function StockAddPanel({ config, defaults, onClose }: Props) {
       >
         <div className="d-flex align-items-center justify-content-between p-3 border-bottom">
           <h6 className="fw-bold mb-0" id={`${formId}-title`}>
-            {type === "קניה" ? "רכישה חדשה" : "מכירה"}
+            {transaction
+              ? "עריכת עסקה"
+              : type === "קניה"
+                ? "רכישה חדשה"
+                : "מכירה"}
           </h6>
           <button
             ref={closeButtonRef}
@@ -172,6 +232,12 @@ export function StockAddPanel({ config, defaults, onClose }: Props) {
             role="status"
           >
             העסקה נוספה בהצלחה
+          </div>
+        )}
+
+        {error && (
+          <div className="alert alert-danger m-3 mb-0 py-2 small" role="alert">
+            {error}
           </div>
         )}
 
@@ -367,6 +433,9 @@ export function StockAddPanel({ config, defaults, onClose }: Props) {
               onChange={(e) => setBank(e.target.value)}
             >
               <option value="">בחר...</option>
+              {bank && !config.brokers.some((b) => b.name === bank) && (
+                <option value={bank}>{bank}</option>
+              )}
               {config.brokers.map((b) => (
                 <option key={b.name} value={b.name}>
                   {b.name}
@@ -417,7 +486,13 @@ export function StockAddPanel({ config, defaults, onClose }: Props) {
             className="btn btn-success"
             disabled={submitting || !symbol || !quantity || !pricePerShare}
           >
-            {submitting ? "שומר..." : type === "קניה" ? "הוסף" : "מכור"}
+            {submitting
+              ? "שומר..."
+              : transaction
+                ? "שמור שינויים"
+                : type === "קניה"
+                  ? "הוסף"
+                  : "מכור"}
           </button>
         </form>
       </div>
@@ -438,4 +513,11 @@ function getTodayStr(): string {
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+function toInputDate(value: string): string {
+  const [day, month, year] = value.split("/");
+  if (!day || !month || !year) return "";
+  const fullYear = Number(year) < 100 ? 2000 + Number(year) : Number(year);
+  return `${fullYear}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
 }

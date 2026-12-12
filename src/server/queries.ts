@@ -2,6 +2,7 @@ import "server-only";
 
 import {
   batchGetMonthsDone,
+  batchGetVacationsDone,
   ensureCurrentSheets,
   ensureSettingsSheet,
   getAnnualData,
@@ -11,6 +12,7 @@ import {
   getVacationData,
   getVacationRowsForMonth,
   isMonthDone,
+  isVacationDone,
   listSheets,
   syncVacationRowsToMonthSheet,
 } from "@/lib/google-sheets";
@@ -82,9 +84,10 @@ export async function loadMonthPage(sheetId: number) {
   const vacationSheets = sheets.filter(
     (candidate) => candidate.type === "vacation",
   );
-  const [isDone, vacationRows] = await Promise.all([
+  const [isDone, vacationRows, vacationDoneFlags] = await Promise.all([
     isMonthDone(title),
     getVacationRowsForMonth(title, vacationSheets),
+    batchGetVacationsDone(vacationSheets),
   ]);
 
   await syncVacationRowsToMonthSheet(title, vacationRows);
@@ -106,15 +109,18 @@ export async function loadMonthPage(sheetId: number) {
     isDone,
     title,
     vacationRows,
-    vacationSheets,
+    vacationSheets: vacationSheets.filter(
+      (sheet) => !vacationDoneFlags.get(sheet.sheetId),
+    ),
   };
 }
 
 export async function loadVacationPage(sheetId: number) {
   const title = await getSheetTitle(sheetId);
-  const [data, pageConfig] = await Promise.all([
+  const [data, pageConfig, isDone] = await Promise.all([
     getVacationData(title),
     loadPageConfig(),
+    isVacationDone(title),
   ]);
   ensureTransactionCardColors(
     data.transactions,
@@ -126,6 +132,7 @@ export async function loadVacationPage(sheetId: number) {
     ...pageConfig,
     categoryNames: getCategoryNames(pageConfig.config.vacationCategories),
     data,
+    isDone,
     title,
   };
 }
